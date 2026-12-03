@@ -2,6 +2,55 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync, readdirSync, statSync, rmSync, existsSync } from 'fs';
 import { resolve, join } from 'path';
 import { execSync } from 'child_process';
+import { Script } from 'node:vm';
+import { parseAst } from 'vite';
+
+/**
+ * Parse a compiled JS bundle and report any ES module syntax (`import`, `export`,
+ * `import.meta`, or classic-script `vm.Script` parse failure). Using the AST + V8
+ * classic-script parser avoids false positives from prose strings inside literals.
+ */
+function findEsModuleSyntax(code: string): string[] {
+  const findings: string[] = [];
+  const ast = parseAst(code);
+
+  function walk(node: unknown): void {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    const record = node as Record<string, unknown>;
+    const type = record.type;
+    if (
+      type === 'ImportDeclaration' ||
+      type === 'ImportExpression' ||
+      type === 'ExportNamedDeclaration' ||
+      type === 'ExportDefaultDeclaration' ||
+      type === 'ExportAllDeclaration' ||
+      type === 'MetaProperty'
+    ) {
+      findings.push(String(type));
+    }
+    for (const key of Object.keys(record)) {
+      if (key === 'type' || key === 'start' || key === 'end') continue;
+      walk(record[key]);
+    }
+  }
+
+  walk(ast);
+
+  try {
+    new Script(code);
+  } catch (err) {
+    if (findings.length === 0) {
+      const message = err instanceof Error ? err.message : String(err);
+      findings.push(`ClassicScriptSyntaxError: ${message}`);
+    }
+  }
+
+  return findings;
+}
 
 describe('Production Bundle Egress & Manifest Invariants (bundle-invariants.test.ts)', () => {
   const distDir = resolve(__dirname, '../dist');
@@ -74,11 +123,10 @@ describe('Production Bundle Egress & Manifest Invariants (bundle-invariants.test
     // Content scripts injected into host tabs execute as classic scripts.
     // If Vite/Rollup code-splits or treats the content script as an ES module,
     // browsers throw: "Uncaught SyntaxError: Cannot use import statement outside a module"
-    const hasImport = /(?:^|[;\s])import(?:\s|[(]|\*)/.test(content);
-    expect(hasImport, 'dist/content/scanner.js must NOT contain any ES module import statements').toBe(false);
-
-    const hasExport = /(?:^|[;\s])export(?:\s|[{*]|\bdefault\b)/.test(content);
-    expect(hasExport, 'dist/content/scanner.js must NOT contain any ES module export statements').toBe(false);
+    expect(
+      findEsModuleSyntax(content),
+      'dist/content/scanner.js must be a valid classic script with 0 ES module import/export statements'
+    ).toEqual([]);
 
     // Must be compiled as an executable self-contained script
     expect(content.length).toBeGreaterThan(20000);
@@ -97,7 +145,7 @@ describe('Production Bundle Egress & Manifest Invariants (bundle-invariants.test
     const rootDir = resolve(__dirname, '..');
     const testDistMl = resolve(__dirname, '../dist-test-ml');
     try {
-      execSync('npx vite build --outDir dist-test-ml', {
+      execSync('npx vite build --outDir dist-test-ml --bypass-lock', {
         cwd: rootDir,
         stdio: 'pipe',
         env: { ...process.env, VITE_LOCAL_ML_ENABLED: 'true' },
@@ -118,7 +166,7 @@ describe('Production Bundle Egress & Manifest Invariants (bundle-invariants.test
     const rootDir = resolve(__dirname, '..');
     const testDistFfx = resolve(__dirname, '../dist-test-firefox');
     try {
-      execSync('npx vite build --outDir dist-test-firefox', {
+      execSync('npx vite build --outDir dist-test-firefox --bypass-lock', {
         cwd: rootDir,
         stdio: 'pipe',
         env: { ...process.env, TARGET_BROWSER: 'firefox' },
@@ -136,8 +184,7 @@ describe('Production Bundle Egress & Manifest Invariants (bundle-invariants.test
       const scannerFfx = resolve(testDistFfx, 'content/scanner.js');
       expect(existsSync(scannerFfx)).toBe(true);
       const scannerContent = readFileSync(scannerFfx, 'utf-8');
-      expect(/(?:^|[;\s])import(?:\s|[(]|\*)/.test(scannerContent)).toBe(false);
-      expect(/(?:^|[;\s])export(?:\s|[{*]|\bdefault\b)/.test(scannerContent)).toBe(false);
+      expect(findEsModuleSyntax(scannerContent)).toEqual([]);
 
       const forbiddenPatterns = [
         /\bfetch\s*\(/,
@@ -164,7 +211,7 @@ describe('Production Bundle Egress & Manifest Invariants (bundle-invariants.test
     const rootDir = resolve(__dirname, '..');
     const testDistSafari = resolve(__dirname, '../dist-test-safari');
     try {
-      execSync('npx vite build --outDir dist-test-safari', {
+      execSync('npx vite build --outDir dist-test-safari --bypass-lock', {
         cwd: rootDir,
         stdio: 'pipe',
         env: { ...process.env, TARGET_BROWSER: 'safari' },
@@ -182,16 +229,14 @@ describe('Production Bundle Egress & Manifest Invariants (bundle-invariants.test
       const swSafari = resolve(testDistSafari, 'background/service-worker.js');
       expect(existsSync(swSafari)).toBe(true);
       const swSafariContent = readFileSync(swSafari, 'utf-8');
-      expect(/(?:^|[;\s])import(?:\s|[(]|\*)/.test(swSafariContent)).toBe(false);
-      expect(/(?:^|[;\s])export(?:\s|[{*]|\bdefault\b)/.test(swSafariContent)).toBe(false);
+      expect(findEsModuleSyntax(swSafariContent)).toEqual([]);
 
       const jsFiles = getJsFilesRecursively(testDistSafari);
       expect(jsFiles.length).toBeGreaterThan(0);
       const scannerSafari = resolve(testDistSafari, 'content/scanner.js');
       expect(existsSync(scannerSafari)).toBe(true);
       const scannerContent = readFileSync(scannerSafari, 'utf-8');
-      expect(/(?:^|[;\s])import(?:\s|[(]|\*)/.test(scannerContent)).toBe(false);
-      expect(/(?:^|[;\s])export(?:\s|[{*]|\bdefault\b)/.test(scannerContent)).toBe(false);
+      expect(findEsModuleSyntax(scannerContent)).toEqual([]);
 
       const forbiddenPatterns = [
         /\bfetch\s*\(/,
@@ -215,18 +260,17 @@ describe('Production Bundle Egress & Manifest Invariants (bundle-invariants.test
   }, 30000);
 
   it('correctly detects and rejects same-line ES module import/export statements in classic scripts', () => {
-    const importRegex = /(?:^|[;\s])import(?:\s|[(]|\*)/;
-    const exportRegex = /(?:^|[;\s])export(?:\s|[{*]|\bdefault\b)/;
+    // Positive controls: same-line or minified ES module statements must be detected
+    expect(findEsModuleSyntax('(()=>{})();import "./chunk.js";').length).toBeGreaterThan(0);
+    expect(findEsModuleSyntax('const x=1;import("./dynamic.js");').length).toBeGreaterThan(0);
+    expect(findEsModuleSyntax('import*as foo from"bar";').length).toBeGreaterThan(0);
+    expect(findEsModuleSyntax('(()=>{})();export default foo;').length).toBeGreaterThan(0);
+    expect(findEsModuleSyntax('const a=1;export{a};').length).toBeGreaterThan(0);
 
-    // Positive controls: same-line or minified statements must be detected
-    expect(importRegex.test('(()=>{})();import "./chunk.js";')).toBe(true);
-    expect(importRegex.test('const x=1;import("./dynamic.js");')).toBe(true);
-    expect(importRegex.test('import*as foo from"bar";')).toBe(true);
-    expect(exportRegex.test('(()=>{})();export default foo;')).toBe(true);
-    expect(exportRegex.test('const a=1;export{a};')).toBe(true);
-
-    // Negative controls: identifier substrings like "important" or "exporting" must not trigger
-    expect(importRegex.test('const important = true;')).toBe(false);
-    expect(exportRegex.test('function exportingData() {}')).toBe(false);
+    // Negative controls: identifier substrings and string/template literals must not trigger
+    expect(findEsModuleSyntax('const important = true;')).toEqual([]);
+    expect(findEsModuleSyntax('function exportingData() {}')).toEqual([]);
+    expect(findEsModuleSyntax('const labels = { export: `Local export generated` };')).toEqual([]);
+    expect(findEsModuleSyntax('const prose = \'import("./fake.js") export default x\';')).toEqual([]);
   });
 });

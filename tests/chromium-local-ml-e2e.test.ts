@@ -14,7 +14,7 @@ describe('Real-Chromium Local ML Assist E2E Verification (chromium-local-ml-e2e.
 
   beforeAll(async () => {
     // 1. Build Local ML Assist extension bundle
-    execSync(`VITE_LOCAL_ML_ENABLED=true npx vite build --outDir dist-ml-e2e`, {
+    execSync(`VITE_LOCAL_ML_ENABLED=true npx vite build --outDir dist-ml-e2e --bypass-lock`, {
       cwd: resolve(__dirname, '..'),
       stdio: 'pipe',
     });
