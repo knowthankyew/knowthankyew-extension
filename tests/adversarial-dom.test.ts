@@ -44,7 +44,8 @@ describe('adversarial DOM — extraction correctness', () => {
       html = `<div>${html}</div>`;
     }
     document.body.innerHTML = html;
-    expect(() => extractPageText(document.body)).not.toThrow();
+    const result = extractPageText(document.body);
+    expect(result).toContain('bottom');
   });
 
   // --- Fixture 3: Near-ceiling text nodes ---

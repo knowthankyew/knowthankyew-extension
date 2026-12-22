@@ -14,28 +14,56 @@ describe('Declarative Policy Pack Architecture (policy-packs.test.ts)', () => {
     expect(ukDmccPack.packId).toBe('uk-dmcc');
     expect(euCrdPack.packId).toBe('eu-crd');
 
+    const validCategories = [
+      'AUTO_RENEWAL',
+      'ARBITRATION',
+      'UNILATERAL_CHANGE',
+      'SURVEILLANCE',
+      'WARRANTY_DISCLAIMER',
+    ];
+    const validClassifications = [
+      'STATUTORY_VIOLATION',
+      'RIGHTS_WAIVER',
+      'ONE_SIDED_DISCRETION',
+      'SURVEILLANCE_NOTICE',
+      'PROSPECTIVE_DUTY',
+    ];
+
     for (const pack of ALL_POLICY_PACKS) {
-      expect(pack.packId).toBeTruthy();
-      expect(pack.name).toBeTruthy();
-      expect(pack.jurisdiction).toBeTruthy();
+      expect(pack.packId).toMatch(/^[a-z0-9-]+$/);
+      expect(typeof pack.name).toBe('string');
+      expect(pack.name.trim().length).toBeGreaterThan(0);
+      expect(typeof pack.jurisdiction).toBe('string');
+      expect(pack.jurisdiction.trim().length).toBeGreaterThan(0);
+      expect(Array.isArray(pack.rules)).toBe(true);
       expect(pack.rules.length).toBeGreaterThan(0);
 
       for (const rule of pack.rules) {
         expect(rule.id).toMatch(/^[A-Z0-9-]+$/);
-        expect(rule.title).toBeTruthy();
-        expect(rule.category).toBeTruthy();
-        expect(rule.classification).toBeTruthy();
+        expect(typeof rule.title).toBe('string');
+        expect(rule.title.trim().length).toBeGreaterThan(0);
+        expect(validCategories).toContain(rule.category);
+        expect(validClassifications).toContain(rule.classification);
         expect(rule.severity).toMatch(/^(CRITICAL|WARNING|INFO)$/);
+        expect(Array.isArray(rule.patterns)).toBe(true);
         expect(rule.patterns.length).toBeGreaterThan(0);
-        expect(rule.statute?.code).toBeTruthy();
-        expect(rule.statute?.title).toBeTruthy();
-        expect(rule.statute?.plainExplanation).toBeTruthy();
-        expect(rule.explanation).toBeTruthy();
-        expect(rule.recommendation).toBeTruthy();
+        expect(typeof rule.statute?.code).toBe('string');
+        expect(rule.statute.code.trim().length).toBeGreaterThan(0);
+        expect(typeof rule.statute?.title).toBe('string');
+        expect(rule.statute.title.trim().length).toBeGreaterThan(0);
+        expect(typeof rule.statute?.jurisdiction).toBe('string');
+        expect(rule.statute.jurisdiction.trim().length).toBeGreaterThan(0);
+        expect(typeof rule.statute?.plainExplanation).toBe('string');
+        expect(rule.statute.plainExplanation.trim().length).toBeGreaterThan(0);
+        expect(typeof rule.explanation).toBe('string');
+        expect(rule.explanation.trim().length).toBeGreaterThan(0);
+        expect(typeof rule.recommendation).toBe('string');
+        expect(rule.recommendation.trim().length).toBeGreaterThan(0);
 
         // Verify tracking metadata for CI legal monitor
         if (rule.tracking) {
           expect(Array.isArray(rule.tracking.apiKeywords)).toBe(true);
+          expect(rule.tracking.apiKeywords.length).toBeGreaterThan(0);
           expect(rule.tracking.lastVerifiedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         }
       }

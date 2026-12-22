@@ -117,7 +117,13 @@ describe('Background Service Worker Badge Scoping & Navigation Lifecycle (servic
   it('handleTabNavigation handles closed or restricted tab errors gracefully without rejections', async () => {
     (chrome.action.setBadgeText as any).mockRejectedValueOnce(new Error('No tab with id: 999'));
 
-    await expect(sw.handleTabNavigation(999)).resolves.not.toThrow();
+    await sw.handleTabNavigation(999);
+    expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: '', tabId: 999 });
+
+    // Verify subsequent badge calls still work cleanly after the handled error
+    await sw.updateBadgeForScan({ critical: 2, warning: 0 }, 101);
+    expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: '2', tabId: 101 });
+    expect(chrome.action.setBadgeBackgroundColor).toHaveBeenCalledWith({ color: '#ef4444', tabId: 101 });
   });
 
   it('handleTabUpdated clears badge on loading status or URL change', () => {

@@ -110,9 +110,12 @@ describe('Milestone 7 Phase 1.5 — Clean-State Proof of Work & Scope Transparen
     expect(result.segmentCount).toBeGreaterThanOrEqual(1);
     expect(result.durationMs).toBeGreaterThanOrEqual(1);
     expect(result.evaluatedRulesCount).toBeGreaterThan(0);
-    expect(result.inspectedContainers).toBeDefined();
+    expect(Array.isArray(result.inspectedContainers)).toBe(true);
     expect(result.inspectedContainers!.length).toBeGreaterThan(0);
-    expect(result.sanitizedTextPreview).toBeDefined();
+    expect(result.inspectedContainers).toContain('main');
+    expect(typeof result.sanitizedTextPreview).toBe('string');
+    expect(result.sanitizedTextPreview!.length).toBeGreaterThan(0);
+    expect(result.sanitizedTextPreview).toContain('Section 1:');
     expect(result.extractedTextSnippet).toBe(result.sanitizedTextPreview);
   });
 
@@ -274,7 +277,8 @@ describe('Milestone 7 Phase 1.5 — Clean-State Proof of Work & Scope Transparen
     const openBtn = Array.from(container!.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Open & Scan Linked Terms')
     );
-    expect(openBtn).toBeDefined();
+    expect(openBtn).toBeInstanceOf(HTMLButtonElement);
+    expect(openBtn?.textContent).toContain('Open & Scan Linked Terms');
 
     act(() => {
       openBtn!.click();
@@ -286,7 +290,8 @@ describe('Milestone 7 Phase 1.5 — Clean-State Proof of Work & Scope Transparen
     const auditBtn = Array.from(container!.querySelectorAll('button')).find((b) =>
       b.textContent?.includes('Audit →')
     );
-    expect(auditBtn).toBeDefined();
+    expect(auditBtn).toBeInstanceOf(HTMLButtonElement);
+    expect(auditBtn?.textContent).toContain('Audit →');
 
     act(() => {
       auditBtn!.click();
@@ -306,7 +311,9 @@ describe('Milestone 7 Phase 1.5 — Clean-State Proof of Work & Scope Transparen
     `;
 
     const scan = executeScan();
-    expect(scan).toBeDefined();
+    expect(typeof scan.timestamp).toBe('string');
+    expect(scan.scannedLength).toBeGreaterThan(0);
+    expect(Array.isArray(scan.matches)).toBe(true);
     expect(getCachedScanResult()).not.toBeNull();
 
     // Fire hard burn
@@ -335,7 +342,8 @@ describe('Milestone 7 Phase 1.5 — Clean-State Proof of Work & Scope Transparen
     const text4000Boundary = 'z'.repeat(3980) + ' corporate.executive@confidential-defense-firm.com ' + 'w'.repeat(500);
     const result4000 = scanDoc(text4000Boundary, 'boundary-test.com');
     expect(result4000.sanitizedTextPreview).not.toContain('corporate.executive');
-    expect(result4000.sanitizedTextPreview).toBeDefined();
+    expect(typeof result4000.sanitizedTextPreview).toBe('string');
+    expect(result4000.sanitizedTextPreview!.length).toBeGreaterThan(0);
     expect(result4000.sanitizedTextPreview!.length).toBeLessThanOrEqual(2003);
   });
 });

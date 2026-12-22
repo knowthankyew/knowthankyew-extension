@@ -52,6 +52,10 @@ describe('Pillar 5: Amnesiac Hard Burn Invariant (burn.test.ts)', () => {
 
   it('hard burn atomically purges in-memory spans, clears audit logs, wipes chrome.storage, and resets badges', async () => {
     recordScanMetrics({ critical: 2, warning: 1, info: 0 }, 88);
+    expect(telemetry.getBufferedSpans().length).toBeGreaterThan(0);
+    expect(telemetry.getAuditLog().length).toBeGreaterThan(0);
+    expect(Object.keys(mockStorage).length).toBe(2);
+    expect(badgeText).toBe('3');
 
     await hardBurnAllData();
 
@@ -105,7 +109,17 @@ describe('Pillar 5: Amnesiac Hard Burn Invariant (burn.test.ts)', () => {
       tabMessages.push({ tabId: id, message: { type: 'KTY_HARD_BURN_DOM' } });
     });
 
-    await expect(hardBurnAllData()).resolves.not.toThrow();
+    expect(Object.keys(mockStorage).length).toBe(2);
+    expect(badgeText).toBe('3');
+
+    await hardBurnAllData();
+
+    expect(telemetry.getBufferedSpans().length).toBe(0);
+    expect(telemetry.getAuditLog().length).toBe(0);
+    expect(chrome.storage.local.clear).toHaveBeenCalledTimes(1);
+    expect(Object.keys(mockStorage).length).toBe(0);
+    expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: '' });
+    expect(badgeText).toBe('');
     expect((globalThis as any).chrome.tabs.sendMessage).toHaveBeenCalledWith(101, { type: 'KTY_HARD_BURN_DOM' });
     expect((globalThis as any).chrome.tabs.sendMessage).toHaveBeenCalledWith(102, { type: 'KTY_HARD_BURN_DOM' });
     expect((globalThis as any).chrome.tabs.sendMessage).toHaveBeenCalledWith(103, { type: 'KTY_HARD_BURN_DOM' });
@@ -116,11 +130,15 @@ describe('Pillar 5: Amnesiac Hard Burn Invariant (burn.test.ts)', () => {
     (globalThis as any).chrome = {
       storage: {
         local: {
-          clear: vi.fn(async () => {}),
+          clear: vi.fn(async () => {
+            mockStorage = {};
+          }),
         },
       },
       action: {
-        setBadgeText: vi.fn(async () => {}),
+        setBadgeText: vi.fn(async ({ text }) => {
+          badgeText = text;
+        }),
       },
       tabs: {
         query: vi.fn(async () => {
@@ -129,9 +147,18 @@ describe('Pillar 5: Amnesiac Hard Burn Invariant (burn.test.ts)', () => {
       },
     };
 
-    // Should complete cleanly without throwing unhandled exceptions
-    await expect(hardBurnAllData()).resolves.not.toThrow();
+    expect(Object.keys(mockStorage).length).toBe(2);
+    expect(badgeText).toBe('3');
+
+    await hardBurnAllData();
+
     expect(telemetry.getBufferedSpans().length).toBe(0);
+    expect(telemetry.getAuditLog().length).toBe(0);
+    expect(chrome.storage.local.clear).toHaveBeenCalledTimes(1);
+    expect(Object.keys(mockStorage).length).toBe(0);
+    expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: '' });
+    expect(badgeText).toBe('');
+    expect(chrome.tabs.query).toHaveBeenCalledWith({});
   });
 
   it('coordinates cross-context amnesia via BroadcastChannel("kty_hard_burn")', async () => {
@@ -155,11 +182,18 @@ describe('Pillar 5: Amnesiac Hard Burn Invariant (burn.test.ts)', () => {
     (globalThis as any).BroadcastChannel = MockBroadcastChannel;
 
     try {
+      expect(Object.keys(mockStorage).length).toBe(2);
+      expect(badgeText).toBe('3');
+
       await hardBurnAllData();
 
       expect(channelName).toBe('kty_hard_burn');
       expect(postMessageSpy).toHaveBeenCalledWith({ type: 'KTY_HARD_BURN_DOM' });
       expect(closeSpy).toHaveBeenCalled();
+      expect(telemetry.getBufferedSpans().length).toBe(0);
+      expect(telemetry.getAuditLog().length).toBe(0);
+      expect(Object.keys(mockStorage).length).toBe(0);
+      expect(badgeText).toBe('');
     } finally {
       (globalThis as any).BroadcastChannel = originalBroadcastChannel;
     }
@@ -176,23 +210,48 @@ describe('Pillar 5: Amnesiac Hard Burn Invariant (burn.test.ts)', () => {
     (globalThis as any).BroadcastChannel = FailingBroadcastChannel;
 
     try {
-      await expect(hardBurnAllData()).resolves.not.toThrow();
-      expect(chrome.storage.local.clear).toHaveBeenCalled();
+      expect(Object.keys(mockStorage).length).toBe(2);
+      expect(badgeText).toBe('3');
+
+      await hardBurnAllData();
+
+      expect(telemetry.getBufferedSpans().length).toBe(0);
+      expect(telemetry.getAuditLog().length).toBe(0);
+      expect(chrome.storage.local.clear).toHaveBeenCalledTimes(1);
+      expect(Object.keys(mockStorage).length).toBe(0);
+      expect(chrome.action.setBadgeText).toHaveBeenCalledWith({ text: '' });
       expect(badgeText).toBe('');
+      expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(101, { type: 'KTY_HARD_BURN_DOM' });
+      expect(tabMessages).toEqual([{ tabId: 101, message: { type: 'KTY_HARD_BURN_DOM' } }]);
     } finally {
       (globalThis as any).BroadcastChannel = originalBroadcastChannel;
     }
   });
 
   it('scanner handleHardBurnDOM is strictly idempotent when receiving dual-broadcast messages', async () => {
-    const { handleHardBurnDOM, getCachedScanResult } = await import('../src/content/scanner');
+    const {
+      executeScan,
+      handleHardBurnDOM,
+      getCachedScanResult,
+      resetHardBurnForTesting,
+    } = await import('../src/content/scanner');
 
-    // Simulate receiving KTY_HARD_BURN_DOM over BroadcastChannel
-    expect(() => handleHardBurnDOM()).not.toThrow();
-    expect(getCachedScanResult()).toBeNull();
+    resetHardBurnForTesting();
+    try {
+      const scanResult = executeScan();
+      expect(scanResult.urlDomain).toBe('current-page');
+      expect(getCachedScanResult()).not.toBeNull();
+      expect(getCachedScanResult()).toEqual(scanResult);
 
-    // Simulate receiving redundant KTY_HARD_BURN_DOM over chrome.tabs.sendMessage milliseconds later
-    expect(() => handleHardBurnDOM()).not.toThrow();
-    expect(getCachedScanResult()).toBeNull();
+      // Simulate receiving KTY_HARD_BURN_DOM over BroadcastChannel
+      handleHardBurnDOM();
+      expect(getCachedScanResult()).toBeNull();
+
+      // Simulate receiving redundant KTY_HARD_BURN_DOM over chrome.tabs.sendMessage milliseconds later
+      handleHardBurnDOM();
+      expect(getCachedScanResult()).toBeNull();
+    } finally {
+      resetHardBurnForTesting();
+    }
   });
 });

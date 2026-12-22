@@ -24,10 +24,15 @@ describe('Milestone 7 Phase 2 — Handoff Schema, Tools Registry & Payload Sanit
 
     for (const id of expectedIds) {
       const tool = CANONICAL_DESTINATION_TOOLS[id];
-      expect(tool).toBeDefined();
+      expect(typeof tool).toBe('object');
+      expect(tool).not.toBeNull();
       expect(tool.id).toBe(id);
-      expect(tool.name).toBeTruthy();
-      expect(tool.tagline).toBeTruthy();
+      expect(typeof tool.name).toBe('string');
+      expect(tool.name.trim().length).toBeGreaterThan(0);
+      expect(typeof tool.tagline).toBe('string');
+      expect(tool.tagline.trim().length).toBeGreaterThan(0);
+      expect(Array.isArray(tool.supportedCategories)).toBe(true);
+      expect(tool.supportedCategories.length).toBeGreaterThan(0);
       expect(tool.productionUrl).toMatch(/^https:\/\/knowthankyew\.github\.io\/[a-z0-9-]+\/$/);
       expect(tool.localDevUrl).toMatch(/^http:\/\/localhost:\d+$/);
     }
@@ -179,7 +184,13 @@ describe('Milestone 7 Phase 2 — Handoff Schema, Tools Registry & Payload Sanit
       matches: [],
     });
     const token = encodeHandoffFragmentValue(payload);
-    expect(token).toBeTruthy();
+    expect(typeof token).toBe('string');
+    expect(token).toMatch(/^[A-Za-z0-9_-]+$/);
+    const padded = token!.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(token!.length / 4) * 4, '=');
+    const decodedJson = new TextDecoder().decode(Uint8Array.from(atob(padded), c => c.charCodeAt(0)));
+    const decodedPayload = JSON.parse(decodedJson);
+    expect(validateHandoffPayload(decodedPayload)).toBe(true);
+    expect(decodedPayload).toEqual(payload);
     expect(buildDestinationUrl('bill-of-rights-bot', false, payload)).toBe(
       `https://knowthankyew.github.io/bill-of-rights-bot/?kty_handoff=1#kty_handoff=${token}`
     );

@@ -13,8 +13,8 @@ import {
 } from '../src/content/link-detector';
 
 describe('Legal Terms Link Discovery Engine (link-detector.ts)', () => {
-  describe('Static ReDoS Analysis for Classification Patterns', () => {
-    it('verifies all classification regexes are provably free of catastrophic backtracking', () => {
+  describe('ReDoS Star-Height Heuristic Screening for Classification Patterns', () => {
+    it('screens all classification regexes with safe-regex star-height heuristic against catastrophic backtracking', () => {
       for (const [name, pattern] of Object.entries(CLASSIFICATION_PATTERNS)) {
         const isSafe = safeRegex(pattern);
         expect(isSafe, `Pattern ${name} (${pattern.toString()}) must be safe from ReDoS`).toBe(true);
@@ -160,9 +160,13 @@ describe('Legal Terms Link Discovery Engine (link-detector.ts)', () => {
       expect(links.length).toBeGreaterThanOrEqual(1);
 
       const doordashTerms = links.find(l => l.category === 'TERMS');
-      expect(doordashTerms).toBeDefined();
-      expect(doordashTerms?.url).toBe('https://doordash.com/consumers/s/terms-and-conditions-us');
-      expect(doordashTerms?.source).toBe('WELL_KNOWN');
+      expect(doordashTerms).toMatchObject({
+        category: 'TERMS',
+        url: 'https://doordash.com/consumers/s/terms-and-conditions-us',
+        source: 'WELL_KNOWN',
+      });
+      expect(typeof doordashTerms?.title).toBe('string');
+      expect(doordashTerms!.title.length).toBeGreaterThan(0);
     });
 
     it('resolves Fiverr terms and privacy routes', () => {
@@ -183,11 +187,22 @@ describe('Legal Terms Link Discovery Engine (link-detector.ts)', () => {
     });
 
     it('verifies WELL_KNOWN_LEGAL_MAP registers canonical routes for key consumer platforms', () => {
-      expect(WELL_KNOWN_LEGAL_MAP['fiverr.com']).toBeDefined();
-      expect(WELL_KNOWN_LEGAL_MAP['doordash.com']).toBeDefined();
-      expect(WELL_KNOWN_LEGAL_MAP['spotify.com']).toBeDefined();
-      expect(WELL_KNOWN_LEGAL_MAP['netflix.com']).toBeDefined();
-      expect(WELL_KNOWN_LEGAL_MAP['adobe.com']).toBeDefined();
+      expect(WELL_KNOWN_LEGAL_MAP['fiverr.com']).toEqual([
+        expect.objectContaining({ path: '/terms_of_service', title: 'Terms of Service', category: 'TERMS' }),
+        expect.objectContaining({ path: '/privacy-policy', title: 'Privacy Policy', category: 'PRIVACY' }),
+      ]);
+      expect(WELL_KNOWN_LEGAL_MAP['doordash.com']).toEqual([
+        expect.objectContaining({ path: '/consumers/s/terms-and-conditions-us', title: 'Consumer Terms & Conditions', category: 'TERMS' }),
+      ]);
+      expect(WELL_KNOWN_LEGAL_MAP['spotify.com']).toEqual([
+        expect.objectContaining({ path: '/legal/end-user-agreement/', title: 'End User Agreement', category: 'TERMS' }),
+      ]);
+      expect(WELL_KNOWN_LEGAL_MAP['netflix.com']).toEqual([
+        expect.objectContaining({ path: '/legal/termsofuse', title: 'Terms of Use', category: 'TERMS' }),
+      ]);
+      expect(WELL_KNOWN_LEGAL_MAP['adobe.com']).toEqual([
+        expect.objectContaining({ path: '/legal/terms.html', title: 'General Terms of Use', category: 'TERMS' }),
+      ]);
     });
   });
 });

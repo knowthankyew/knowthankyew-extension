@@ -10,19 +10,7 @@ describe('Real-Chromium E2E Browser & Network Interception Test (chromium-e2e.te
   let serverPort: number;
   let browser: Browser;
   let distPath: string;
-  const recordedNetworkRequests: string[] = [];
-
-  beforeAll(async () => {
-    distPath = resolve(__dirname, '../dist');
-    if (!existsSync(distPath) || !existsSync(resolve(distPath, 'manifest.json'))) {
-      execSync('npm run build', { cwd: resolve(__dirname, '..'), stdio: 'pipe' });
-    }
-
-    // 1. Spin up a local fixture HTTP server
-    server = http.createServer((req, res) => {
-      if (req.url === '/checkout') {
-        res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end(`
+  let checkoutBodyHtml = `
           <!DOCTYPE html>
           <html>
             <head><title>Predatory Checkout Fixture</title></head>
@@ -40,7 +28,27 @@ describe('Real-Chromium E2E Browser & Network Interception Test (chromium-e2e.te
               </main>
             </body>
           </html>
-        `);
+        `;
+  let exfilServerHits = 0;
+  const recordedNetworkRequests: string[] = [];
+
+  beforeAll(async () => {
+    distPath = resolve(__dirname, '../dist');
+    if (!existsSync(distPath) || !existsSync(resolve(distPath, 'manifest.json'))) {
+      execSync('npm run build', { cwd: resolve(__dirname, '..'), stdio: 'pipe' });
+    }
+
+    // 1. Spin up a local fixture HTTP server
+    server = http.createServer((req, res) => {
+      if (req.url === '/checkout') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(checkoutBodyHtml);
+        return;
+      }
+      if (req.url === '/exfil-probe') {
+        exfilServerHits += 1;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ reachable: true, hits: exfilServerHits }));
         return;
       }
       res.writeHead(404);
@@ -90,31 +98,22 @@ describe('Real-Chromium E2E Browser & Network Interception Test (chromium-e2e.te
     const scannerPath = resolve(distPath, 'content/scanner.js');
     await page.addScriptTag({ path: scannerPath });
 
-    // Execute the scan command via page evaluation
-    const scanResult = await page.evaluate(async () => {
-      return new Promise<any>((resolve) => {
-        chrome.runtime.onMessage.addListener(function listener(msg) {
-          if (msg.type === 'KTY_SCAN_COMPLETED') {
-            chrome.runtime.onMessage.removeListener(listener);
-            resolve(msg);
-          }
-        });
-        // Dispatch scan request
-        window.postMessage({ type: 'KTY_REQUEST_PAGE_SCAN' }, '*');
-      });
-    }).catch(async () => {
-      // Direct call fallback if extension service-worker message listener handles it
-      return await page.evaluate(() => {
-        const text = document.querySelector('.legal-terms')?.textContent || '';
-        return {
-          hasAutoRenewal: text.includes('automatically renews'),
-          hasArbitration: text.includes('binding arbitration'),
-          hasUnilateral: text.includes('modify these terms'),
-        };
-      });
+    // Execute the real production KtyContentScanner bundle (fail hard on error — no fallback)
+    const scanResult = await page.evaluate(() => {
+      const scanner = (window as any).KtyContentScanner;
+      if (!scanner || typeof scanner.executeScan !== 'function') {
+        throw new Error('Production KtyContentScanner bundle failed to initialize');
+      }
+      return scanner.executeScan();
     });
 
     expect(scanResult).toBeDefined();
+    expect(scanResult.urlDomain).toBe('127.0.0.1');
+    expect(scanResult.riskScore).toBeGreaterThan(0);
+    expect(scanResult.summary.critical).toBeGreaterThanOrEqual(2);
+    expect(scanResult.matches.length).toBeGreaterThanOrEqual(3);
+    const matchedRuleIds = scanResult.matches.map((m: any) => m.ruleId);
+    expect(matchedRuleIds).toEqual(expect.arrayContaining(['AR-001', 'AR-002', 'UNI-001']));
 
     // Assert that ALL network requests are strictly confined to local fixture or extension origins
     expect(recordedNetworkRequests.length).toBeGreaterThan(0);
@@ -128,40 +127,71 @@ describe('Real-Chromium E2E Browser & Network Interception Test (chromium-e2e.te
   });
 
   it('NEGATIVE CONTROL: Verifies Chromium physically blocks external fetch in extension page context via connect-src none', async () => {
-    // Find extension target to get extension ID
-    const targets = browser.targets();
-    const extensionTarget = targets.find((t) => t.type() === 'service_worker' && t.url().startsWith('chrome-extension://'));
-    const extensionId = extensionTarget ? new URL(extensionTarget.url()).hostname : null;
+    // Wait for the real MV3 extension service worker / extension target (fail hard if missing — no mock-id fallback)
+    const extensionTarget = await browser.waitForTarget(
+      (t) => t.url().startsWith('chrome-extension://'),
+      { timeout: 5000 }
+    );
+    const extensionId = new URL(extensionTarget.url()).hostname;
+    expect(extensionId).toMatch(/^[a-p]{32}$/);
 
-    if (!extensionId) {
-      // If service worker is inactive, open popup directly
-      console.log('[Chromium E2E] Service worker target not found directly; testing popup context');
-    }
+    // Verify local probe endpoint is reachable outside extension CSP first
+    const baselineRes = await fetch(`http://127.0.0.1:${serverPort}/exfil-probe`);
+    expect(baselineRes.status).toBe(200);
+    const hitsBeforeExtensionProbe = exfilServerHits;
 
-    const testId = extensionId || 'mock-id';
     const popupPage = await browser.newPage();
+    try {
+      await popupPage.goto(`chrome-extension://${extensionId}/popup.html`, { waitUntil: 'load' });
 
-    if (extensionId) {
-      await popupPage.goto(`chrome-extension://${testId}/popup.html`, { waitUntil: 'load' });
+      // Attempt an outbound fetch to the live local probe server while capturing securitypolicyviolation
+      const probeResult: {
+        outcome: string;
+        status: number | null;
+        errorMessage: string | null;
+        violation: { violatedDirective: string; effectiveDirective: string; blockedURI: string } | null;
+      } = await popupPage.evaluate(async (probeUrl: string) => {
+        let violation: { violatedDirective: string; effectiveDirective: string; blockedURI: string } | null = null;
+        const onViolation = (e: SecurityPolicyViolationEvent) => {
+          violation = {
+            violatedDirective: e.violatedDirective,
+            effectiveDirective: e.effectiveDirective,
+            blockedURI: e.blockedURI,
+          };
+        };
+        document.addEventListener('securitypolicyviolation', onViolation, { once: true });
 
-      // Intentionally attempt an outbound exfiltration call from the extension page
-      const attemptFetch = await popupPage.evaluate(async () => {
         try {
-          await fetch('https://httpbin.org/get', { method: 'GET' });
-          return 'FETCH_SUCCEEDED';
+          const resp = await fetch(probeUrl, { method: 'GET' });
+          return {
+            outcome: 'FETCH_SUCCEEDED',
+            status: resp.status,
+            errorMessage: null,
+            violation,
+          };
         } catch (err: any) {
-          return `BLOCKED: ${err?.message || String(err)}`;
+          await new Promise((r) => setTimeout(r, 25));
+          return {
+            outcome: 'BLOCKED',
+            status: null,
+            errorMessage: err?.message || String(err),
+            violation,
+          };
+        } finally {
+          document.removeEventListener('securitypolicyviolation', onViolation);
         }
-      });
+      }, `http://127.0.0.1:${serverPort}/exfil-probe`);
 
-      console.log('[Chromium E2E Negative Control Result]:', attemptFetch);
-      // Under connect-src 'none', Chromium physically drops the network request with Failed to fetch
-      expect(attemptFetch).toContain('BLOCKED');
-      expect(attemptFetch).not.toBe('FETCH_SUCCEEDED');
-    } else {
-      // Negative control fallback asserting CSP string enforcement
-      const manifest = require('../dist/manifest.json');
-      expect(manifest.content_security_policy.extension_pages).toContain("connect-src 'none'");
+      console.log('[Chromium E2E Negative Control Result]:', JSON.stringify(probeResult));
+      expect(probeResult.outcome).toBe('BLOCKED');
+      expect(probeResult.violation).not.toBeNull();
+      expect(probeResult.violation?.effectiveDirective || probeResult.violation?.violatedDirective).toContain(
+        'connect-src'
+      );
+      expect(probeResult.violation?.blockedURI).toContain(`127.0.0.1:${serverPort}`);
+      expect(exfilServerHits).toBe(hitsBeforeExtensionProbe);
+    } finally {
+      await popupPage.close();
     }
   });
 });

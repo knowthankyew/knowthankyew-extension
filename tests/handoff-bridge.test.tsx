@@ -187,9 +187,13 @@ describe('Milestone 7 Phase 2 — Handoff Bridge, UI Actions & Amnesia Purge (te
     sessionStorage.setItem(KTY_HANDOFF_SESSION_KEY, JSON.stringify(payload));
 
     const consumed = readAndClearHandoffPayload();
-    expect(consumed).toBeDefined();
+    expect(consumed).not.toBeNull();
+    expect(consumed?.version).toBe('1.0');
+    expect(consumed?.originApp).toBe('knowthankyew-extension');
     expect(consumed?.domain).toBe('sketchy-trial.com');
     expect(consumed?.targetTool).toBe('bill-of-rights-bot');
+    expect(Array.isArray(consumed?.findings)).toBe(true);
+    expect(consumed?.findings.length).toBe(1);
 
     // Ephemeral key must now be completely zeroed
     expect(sessionStorage.getItem(KTY_HANDOFF_SESSION_KEY)).toBeNull();
@@ -209,7 +213,8 @@ describe('Milestone 7 Phase 2 — Handoff Bridge, UI Actions & Amnesia Purge (te
     const defendBtn = Array.from(container!.querySelectorAll('button')).find(
       b => b.textContent?.includes('Defend Rights →')
     );
-    expect(defendBtn).toBeDefined();
+    expect(defendBtn).toBeInstanceOf(HTMLButtonElement);
+    expect(defendBtn?.textContent).toContain('Defend Rights →');
 
     act(() => {
       defendBtn!.click();
@@ -224,13 +229,13 @@ describe('Milestone 7 Phase 2 — Handoff Bridge, UI Actions & Amnesia Purge (te
   it('instantly purges sessionStorage handoff payload on Nuclear Hard Burn', async () => {
     // 1. In content scanner
     sessionStorage.setItem(KTY_HANDOFF_SESSION_KEY, '{"version":"1.0"}');
-    expect(sessionStorage.getItem(KTY_HANDOFF_SESSION_KEY)).toBeTruthy();
+    expect(sessionStorage.getItem(KTY_HANDOFF_SESSION_KEY)).toBe('{"version":"1.0"}');
     handleHardBurnDOM();
     expect(sessionStorage.getItem(KTY_HANDOFF_SESSION_KEY)).toBeNull();
 
     // 2. In telemetry client hardBurnAllData
     sessionStorage.setItem(KTY_HANDOFF_SESSION_KEY, '{"version":"1.0"}');
-    expect(sessionStorage.getItem(KTY_HANDOFF_SESSION_KEY)).toBeTruthy();
+    expect(sessionStorage.getItem(KTY_HANDOFF_SESSION_KEY)).toBe('{"version":"1.0"}');
     await hardBurnAllData();
     expect(sessionStorage.getItem(KTY_HANDOFF_SESSION_KEY)).toBeNull();
   });
@@ -254,7 +259,8 @@ describe('Milestone 7 Phase 2 — Handoff Bridge, UI Actions & Amnesia Purge (te
     const launchButton = Array.from(container!.querySelectorAll('button')).find(
       b => b.textContent?.includes('Launch Rights Advocate →')
     );
-    expect(launchButton).toBeDefined();
+    expect(launchButton).toBeInstanceOf(HTMLButtonElement);
+    expect(launchButton?.textContent).toContain('Launch Rights Advocate →');
 
     // Click Launch Rights Advocate
     await act(async () => {

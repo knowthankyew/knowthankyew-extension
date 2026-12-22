@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest';
 import safeRegex from 'safe-regex';
 import { ALL_RULES } from '../src/core/engine';
 
-describe('Static ReDoS Analysis (safe-regex)', () => {
-  it('statically proves every regex pattern is free of exponential catastrophic backtracking', () => {
+describe('ReDoS Star-Height Heuristic Screening (safe-regex)', () => {
+  it('screens every regex pattern with safe-regex star-height heuristic against exponential backtracking', () => {
     const results: Array<{ id: string; pattern: string; isSafe: boolean }> = [];
 
     for (const rule of ALL_RULES) {
@@ -13,8 +13,8 @@ describe('Static ReDoS Analysis (safe-regex)', () => {
       }
     }
 
-    // Print analysis table
-    console.log('\n=== STATIC REDOS AUDIT TABLE (safe-regex) ===');
+    // Print heuristic screening table
+    console.log('\n=== SAFE-REGEX STAR-HEIGHT HEURISTIC SCREENING TABLE ===');
     for (const res of results) {
       console.log(`[${res.isSafe ? 'SAFE' : 'DANGEROUS'}] ${res.id}: ${res.pattern}`);
     }
